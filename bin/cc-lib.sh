@@ -75,10 +75,36 @@ em_rebase() {
 
 # Sai de um rebase pela metade sem perder nada do que é seu.
 destravar() {
+  em_rebase || return 0
+  g rebase --abort >/dev/null 2>&1
   if em_rebase; then
-    g rebase --abort >/dev/null 2>&1 || g rebase --quit >/dev/null 2>&1
+    # Aqui existe a tentação de usar "git rebase --quit", que sempre funciona.
+    # Nunca use: ele abandona o rebase deixando o HEAD fora de qualquer ramo, e
+    # a partir daí o repositório não sabe mais para onde enviar — o conserto é
+    # bem mais trabalhoso do que o problema original.
+    aviso "não consegui desfazer um rebase interrompido em $BRAIN_DIR."
+    aviso "Resolva na mão com:  cd $BRAIN_DIR && git rebase --abort"
+    log "rebase interrompido que não desfez"
+    return 1
   fi
-  em_rebase && return 1 || return 0
+  return 0
+}
+
+# O HEAD precisa estar num ramo. Solto, nada sabe para onde enviar, e a
+# mensagem genérica de "sem destino" esconde a causa real.
+em_ramo() {
+  local r
+  r="$(g symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 1
+  [ -n "$r" ]
+}
+
+avisar_head_solto() {
+  aviso "o repositório em $BRAIN_DIR está com o HEAD fora de qualquer ramo."
+  aviso "Nada foi perdido. Para voltar ao normal:"
+  aviso "  cd $BRAIN_DIR"
+  aviso "  git branch recuperado \$(git rev-parse HEAD)"
+  aviso "  git switch main && git pull --rebase --autostash && git merge recuperado"
+  log "HEAD solto"
 }
 
 # Envia o que está local. Nunca descarta trabalho: em caso de conflito,
@@ -87,7 +113,8 @@ enviar() {
   local msg="${1:-sync}"
   tem_remote || { log "sem remote configurado, nada a enviar"; return 0; }
 
-  destravar || { aviso "repositório travado em $BRAIN_DIR. Rode: git -C $BRAIN_DIR rebase --abort"; return 1; }
+  destravar || return 1
+  em_ramo   || { avisar_head_solto; return 1; }
 
   local remoto rama
   read -r remoto rama <<< "$(destino)"
@@ -143,7 +170,8 @@ enviar() {
 baixar() {
   tem_remote || { log "sem remote configurado, nada a baixar"; return 0; }
 
-  destravar || { aviso "repositório travado em $BRAIN_DIR. Rode: git -C $BRAIN_DIR rebase --abort"; return 1; }
+  destravar || return 1
+  em_ramo   || { avisar_head_solto; return 1; }
 
   # Guarda o que estiver solto para o pull não recusar.
   g add -A >/dev/null 2>&1
